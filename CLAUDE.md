@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project: PlacementPilot
 
-Agentic AI SaaS that monitors a student's Gmail for college placement announcements, researches companies, fills forms using their uploaded CV, and semi-automatically applies (student approves before submission).
+Agentic AI SaaS that monitors a student's Gmail for college placement announcements, researches companies, and hands the student the apply link with their uploaded CV. The student applies themselves.
 
 ## Architecture
 
@@ -13,7 +13,7 @@ backend/   FastAPI + LangGraph agents + Celery workers
 frontend/  Next.js 15 + Tailwind CSS + Supabase Auth
 ```
 
-**Data flow:** Gmail email → email_monitor agent → job_parser → LangGraph pipeline (researcher → attach_cv → form_filler) → Supabase DB → frontend preview page → student approves → Playwright fills the form in a visible Chrome window (saved sign-in in `.browser-profile/`) → student clicks Submit. The backend must run without `--reload` on Windows.
+**Data flow:** Gmail email → email_monitor agent → job_parser (extracts apply link) → LangGraph pipeline (attach_cv → researcher) → Supabase DB → frontend shows link, CV and research → student applies and clicks Mark as applied. `agents/form_filler.py` (Playwright auto-fill) is kept but not used.
 
 **Key services:**
 - Supabase: Postgres DB + Auth + file Storage (CVs, screenshots)
@@ -61,7 +61,7 @@ docker-compose up --build   # starts redis, backend, celery worker+beat
 | `backend/app/agents/pipeline.py` | LangGraph state machine — main orchestrator |
 | `backend/app/agents/job_parser.py` | Extract structured job data from email via Claude |
 | `backend/app/agents/researcher.py` | Tavily web search → company summary |
-| `backend/app/agents/form_filler.py` | Playwright reads forms and fills them; never submits |
+| `backend/app/agents/form_filler.py` | Not used: earlier Playwright form filling |
 | `backend/app/core/resume.py` | Student's uploaded CV in Supabase Storage (used as-is) |
 | `backend/app/core/gmail.py` | Gmail OAuth2 client — read emails |
 | `backend/app/tasks/celery_tasks.py` | Background tasks: Gmail polling, pipeline execution |

@@ -1,10 +1,11 @@
 """Student profile CRUD."""
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException, Header, UploadFile
+from fastapi import APIRouter, HTTPException, Header, Response, UploadFile
 from pydantic import BaseModel
 from typing import Optional
 
+from app.core.cv_pdf import build_cv_pdf
 from app.core.resume import CONTENT_TYPES, MAX_BYTES, get_resume_path, get_resume_url, save_resume
 from app.db.supabase import get_supabase, get_supabase_anon
 
@@ -73,6 +74,18 @@ async def update_profile(body: ProfileUpdate, authorization: str = Header(...)):
         raise HTTPException(400, "No fields to update")
     result = sb.table("profiles").update(update_data).eq("user_id", user_id).execute()
     return {"updated": True}
+
+
+@router.get("/cv.pdf")
+async def download_profile_cv(authorization: str = Header(...)):
+    """A PDF CV made from the saved profile. The uploaded CV is not touched."""
+    user_id = _get_user_id(authorization)
+    profile = get_supabase().table("profiles").select("*").eq("user_id", user_id).single().execute().data
+    return Response(
+        build_cv_pdf(profile),
+        media_type="application/pdf",
+        headers={"Content-Disposition": 'attachment; filename="CV.pdf"'},
+    )
 
 
 @router.get("/resume")

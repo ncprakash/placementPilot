@@ -5,6 +5,7 @@ import Link from "next/link";
 import { supabase, apiFetch } from "@/lib/supabase";
 import NavBar from "@/components/NavBar";
 import StatusBadge from "@/components/StatusBadge";
+import ApplyLink from "@/components/ApplyLink";
 import { RefreshCw, ChevronRight, Building2 } from "lucide-react";
 import toast from "react-hot-toast";
 
@@ -16,6 +17,9 @@ interface Job {
   deadline: string;
   status: string;
   created_at: string;
+  apply_url: string;
+  latest_date: string;
+  email_count: number;
 }
 
 export default function DashboardPage() {
@@ -29,6 +33,9 @@ export default function DashboardPage() {
       if (!data.user) router.push("/");
     });
     loadJobs();
+    // New and queued jobs appear without refreshing
+    const timer = setInterval(() => apiFetch("/jobs").then(setJobs).catch(() => {}), 5000);
+    return () => clearInterval(timer);
   }, []);
 
   async function loadJobs() {
@@ -47,7 +54,6 @@ export default function DashboardPage() {
     try {
       await apiFetch("/jobs/scan", { method: "POST" });
       toast.success("Gmail scan queued — new jobs will appear in ~1 minute");
-      setTimeout(loadJobs, 5000);
     } catch (e: any) {
       toast.error(e.message);
     } finally {
@@ -64,7 +70,7 @@ export default function DashboardPage() {
         <div className="flex items-center justify-between mb-6">
           <div>
             <h1 className="text-2xl font-bold">Job Pipeline</h1>
-            <p className="text-gray-400 text-sm mt-1">{jobs.length} companies detected from placement emails</p>
+            <p className="text-gray-400 text-sm mt-1">{jobs.length} companies from placement emails, newest first</p>
           </div>
           <button onClick={triggerScan} disabled={scanning} className="btn-primary flex items-center gap-2">
             <RefreshCw size={15} className={scanning ? "animate-spin" : ""} />
@@ -83,28 +89,34 @@ export default function DashboardPage() {
         ) : (
           <div className="space-y-3">
             {jobs.map(job => (
-              <Link
+              <div
                 key={job.id}
-                href={`/preview/${job.id}`}
-                className="card flex items-center justify-between hover:border-gray-600 transition-colors group"
+                className="card flex items-center justify-between gap-3 hover:border-gray-600 transition-colors group"
               >
-                <div className="flex items-center gap-4">
+                <Link href={`/preview/${job.id}`} className="flex items-center gap-4 flex-1">
                   <div className="w-10 h-10 rounded-lg bg-gray-800 flex items-center justify-center text-lg font-bold text-brand-500">
                     {job.company_name[0]?.toUpperCase()}
                   </div>
                   <div>
                     <p className="font-semibold text-white">{job.company_name}</p>
                     <p className="text-sm text-gray-400">{job.role || "Role TBD"} {job.ctc ? `· ${job.ctc}` : ""}</p>
+                    <p className="text-xs text-gray-500">
+                      {new Date(job.latest_date).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}
+                      {job.email_count > 1 && ` · ${job.email_count} emails`}
+                    </p>
                   </div>
-                </div>
+                </Link>
                 <div className="flex items-center gap-3">
                   {job.deadline && (
                     <span className="text-xs text-gray-500">Deadline: {job.deadline}</span>
                   )}
                   <StatusBadge status={job.status} />
-                  <ChevronRight size={16} className="text-gray-600 group-hover:text-gray-300 transition-colors" />
+                  <ApplyLink url={job.apply_url} />
+                  <Link href={`/preview/${job.id}`} aria-label="Details">
+                    <ChevronRight size={16} className="text-gray-600 group-hover:text-gray-300 transition-colors" />
+                  </Link>
                 </div>
-              </Link>
+              </div>
             ))}
           </div>
         )}

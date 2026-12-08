@@ -1,15 +1,16 @@
 # PlacementPilot
 
-An AI assistant for college placements. It watches your Gmail for placement announcements, researches each company, and fills the application form with your details and CV. **You check the form and click Submit.**
+An AI assistant for college placements. It watches your Gmail for placement announcements, gives you the application link and your CV, and researches each company. **You fill and submit the form yourself.**
 
 ## Features
 
 - Detects placement emails in Gmail, on demand or every 5 minutes
 - Extracts company, role, CTC, eligibility, deadline and application link
 - Researches the company and suggests interview tips
-- Attaches your own uploaded CV, unchanged
-- Fills Google Forms and ordinary web forms in a visible Chrome window
-- Tracks each opportunity from detection to applied
+- Shows the apply link (web or email) as soon as a job appears
+- Keeps your uploaded CV one click away
+- Can build a PDF CV from your profile
+- Tracks each opportunity from detection to applied, one card per company, newest first
 
 ## How it works
 
@@ -17,13 +18,11 @@ An AI assistant for college placements. It watches your Gmail for placement anno
 flowchart LR
     G[Gmail] --> W[Celery worker]
     W --> P[Filter and parse email]
-    P --> R[Research company]
-    R --> F[Read form and draft answers]
-    F --> D[(Supabase)]
+    P --> D[(Supabase: job and link)]
+    P --> R[Attach CV and research company]
+    R --> D
     D --> UI[Next.js app]
-    UI --> A[FastAPI]
-    A --> B[Chrome window: filled form]
-    B --> S([You click Submit])
+    UI --> S([You apply using the link])
 ```
 
 | Layer | Technology |
@@ -34,11 +33,10 @@ flowchart LR
 | Queue | Redis |
 | AI | Claude, or Groq if no Anthropic key is set |
 | Web search | Tavily |
-| Browser automation | Playwright |
 
 ## Requirements
 
-- Python 3.12, Node.js 20 or newer, Docker (for Redis), Google Chrome
+- Python 3.12, Node.js 20 or newer, Docker (for Redis)
 - A [Supabase](https://supabase.com) project
 - A [Google Cloud](https://console.cloud.google.com) project for Gmail access
 - An [Anthropic](https://console.anthropic.com) or [Groq](https://console.groq.com) API key
@@ -51,7 +49,6 @@ flowchart LR
 ```bash
 cd backend
 pip install -r requirements.txt
-playwright install chromium
 
 cd ../frontend
 npm install
@@ -129,7 +126,7 @@ npm run dev
 
 The app is at http://localhost:3000 and the API docs are at http://localhost:8000/docs.
 
-> On Windows, do not run the API with `--reload`: the form window will fail to open. Restart the API and worker after changing code or `.env`.
+> Restart the API and worker after changing code or `.env`.
 
 ## Using the app
 
@@ -137,10 +134,8 @@ The app is at http://localhost:3000 and the API docs are at http://localhost:800
 2. **Profile:** add your details and upload your CV (PDF or Word, up to 5 MB).
 3. **Settings:** connect Gmail and set your subject keywords, for example `placement`, `drive`, `internship`.
 4. **Jobs:** click **Scan Gmail**.
-5. Open a job, check the details, and click **Open & fill form**.
-6. In the Chrome window, sign in if asked, check every answer, and click **Submit**.
-
-Google Forms are marked as applied automatically. For other sites, click **Mark as applied**.
+5. Click **Apply** on a job. Open the job to see the email, your CV and the company research.
+6. After applying, click **Mark as applied**.
 
 If your college blocks outside apps, forward placement emails to a personal Gmail account and connect that one.
 
@@ -148,7 +143,7 @@ If your college blocks outside apps, forward placement emails to a personal Gmai
 
 ```
 backend/app/
-  agents/        email monitor, parser, researcher, form filler, pipeline
+  agents/        email monitor, parser, researcher, pipeline
   api/routes/    auth, profile, jobs, applications
   core/          settings, Gmail, LLM, CV storage
   tasks/         Celery tasks and schedule
@@ -172,17 +167,14 @@ frontend/src/
 
 ## Privacy
 
-Email text, your profile details and form questions are sent to the AI provider. Company names are sent to Tavily.
-
-The form window saves your browser sign-ins in `.browser-profile/`. It is ignored by Git. Do not share it.
+Email text is sent to the AI provider. Company names are sent to Tavily.
 
 ## Limitations
 
-- Runs on your own computer only. Form filling needs a visible browser, so it does not work in Docker or on a hosted server.
+- Set up for local use only.
 - `docker-compose.yml` and the deployment workflows in `.github/workflows/` are not ready to use.
 - Failed jobs have no retry button.
-- Several emails about one company create several cards.
-- The free plan's monthly application count does not reset.
+- One card per company: two different roles from the same company share a card.
 - Not ready for multiple users: database access rules and billing need more work.
-- Google may block sign-in from an automated browser. If it does, apply using the link.
+- Forms are not filled automatically.
 - There is no automated test suite.

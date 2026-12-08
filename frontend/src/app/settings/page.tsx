@@ -139,7 +139,7 @@ export default function SettingsPage() {
           <div className="grid grid-cols-2 gap-4">
             <div className="border border-gray-700 rounded-lg p-4">
               <p className="font-medium text-white mb-1">Free Plan</p>
-              <p className="text-gray-400 text-sm">5 applications per month</p>
+              <p className="text-gray-400 text-sm">10 applications per month</p>
               <p className="text-green-400 text-xs mt-2">Current plan</p>
             </div>
             <div className="border border-brand-500 rounded-lg p-4 bg-brand-500/5">

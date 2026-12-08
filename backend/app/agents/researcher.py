@@ -1,4 +1,5 @@
 """Research a company using Tavily web search + Claude synthesis."""
+import asyncio
 import json
 import re
 
@@ -39,14 +40,18 @@ async def research_company(company_name: str, role: str = "") -> dict:
         f"{company_name} campus recruitment {role} interview process",
     ]
 
+    # Run both searches at once
+    searches = await asyncio.gather(
+        *(asyncio.to_thread(client.search, q, max_results=3, include_answer=True) for q in queries),
+        return_exceptions=True,
+    )
+
     all_results = []
-    for query in queries:
-        try:
-            results = client.search(query, max_results=3, include_answer=True)
-            for r in results.get("results", []):
-                all_results.append(f"Source: {r['url']}\n{r.get('content', '')[:500]}")
-        except Exception:
-            pass
+    for results in searches:
+        if isinstance(results, Exception):
+            continue
+        for r in results.get("results", []):
+            all_results.append(f"Source: {r['url']}\n{r.get('content', '')[:500]}")
 
     if not all_results:
         return {

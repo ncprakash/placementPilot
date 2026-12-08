@@ -22,6 +22,9 @@ google-api-python-client>=2.154.0
 # Browser automation
 playwright>=1.49.0
 
+# CV PDF
+reportlab>=4.0
+
 # Task queue
 celery>=5.4.0
 redis>=5.2.0

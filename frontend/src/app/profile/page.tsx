@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
-import { apiFetch } from "@/lib/supabase";
+import { apiFetch, getAccessToken } from "@/lib/supabase";
 import NavBar from "@/components/NavBar";
 import toast from "react-hot-toast";
 import { Plus, Trash2, Save } from "lucide-react";
@@ -43,6 +43,25 @@ export default function ProfilePage() {
       toast.error(e.message);
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function downloadPdf() {
+    try {
+      // Save first so the PDF matches what is on screen
+      await apiFetch("/profile/me", { method: "PATCH", body: JSON.stringify(form) });
+      const res = await fetch("/api/profile/cv.pdf", {
+        headers: { Authorization: `Bearer ${await getAccessToken()}` },
+      });
+      if (!res.ok) throw new Error("Could not create the PDF");
+      const url = URL.createObjectURL(await res.blob());
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `${form.full_name.trim().replace(/\s+/g, "_") || "My"}_CV.pdf`;
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch (err: any) {
+      toast.error(err.message);
     }
   }
 
@@ -129,6 +148,10 @@ export default function ProfilePage() {
             <input type="file" accept=".pdf,.doc,.docx" onChange={uploadResume} disabled={uploading}
               className="text-sm text-gray-300" />
             {uploading && <p className="text-sm text-gray-500">Uploading…</p>}
+            <div className="border-t border-gray-700 pt-3 space-y-2">
+              <p className="text-gray-400 text-sm">No CV yet? Make a PDF from the details on this page.</p>
+              <button onClick={downloadPdf} className="btn-secondary text-sm">Download PDF CV</button>
+            </div>
           </div>
 
           {/* Basic Info */}

@@ -278,7 +278,7 @@ async def assist_in_browser(
     Open the form, fill it, and wait for the student. This never clicks Submit.
     Returns (confirmed, screenshot). Only Google Forms can be confirmed automatically.
     """
-    known = {a.get("label"): a.get("value") for a in answers or []}
+    known = {a.get("label"): a.get("value") for a in answers or [] if a.get("value")}
     seen: set = set()
 
     async with async_playwright() as p:
