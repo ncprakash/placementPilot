@@ -1,21 +1,30 @@
 """Student profile CRUD."""
-from fastapi import APIRouter, HTTPException, Header
+from pathlib import Path
+
+from fastapi import APIRouter, HTTPException, Header, UploadFile
 from pydantic import BaseModel
 from typing import Optional
 
+from app.core.resume import CONTENT_TYPES, MAX_BYTES, get_resume_path, get_resume_url, save_resume
 from app.db.supabase import get_supabase, get_supabase_anon
 
 router = APIRouter(prefix="/profile", tags=["profile"])
 
 
-def _get_user_id(authorization: str) -> str:
-    """Extract user_id from Supabase JWT."""
+def _get_user(authorization: str):
+    """Verify the Supabase JWT and return its user."""
     token = authorization.replace("Bearer ", "")
-    sb = get_supabase_anon()
-    result = sb.auth.get_user(token)
-    if not result.user:
+    try:
+        result = get_supabase_anon().auth.get_user(token)
+    except Exception:
         raise HTTPException(401, "Unauthorized")
-    return result.user.id
+    if not result or not result.user:
+        raise HTTPException(401, "Unauthorized")
+    return result.user
+
+
+def _get_user_id(authorization: str) -> str:
+    return _get_user(authorization).id
 
 
 class ProfileUpdate(BaseModel):
@@ -38,15 +47,21 @@ class ProfileUpdate(BaseModel):
 
 @router.get("/me")
 async def get_profile(authorization: str = Header(...)):
-    user_id = _get_user_id(authorization)
+    user = _get_user(authorization)
     sb = get_supabase()
-    result = sb.table("profiles").select("*").eq("user_id", user_id).single().execute()
-    if not result.data:
-        raise HTTPException(404, "Profile not found")
+    rows = sb.table("profiles").select("*").eq("user_id", user.id).limit(1).execute().data
+    if not rows:
+        # First visit after signup
+        rows = sb.table("profiles").insert({
+            "user_id": user.id,
+            "full_name": (user.user_metadata or {}).get("full_name", ""),
+            "email": user.email,
+        }).execute().data
+    profile = rows[0]
     # Don't expose tokens
-    result.data.pop("gmail_access_token", None)
-    result.data.pop("gmail_refresh_token", None)
-    return result.data
+    profile.pop("gmail_access_token", None)
+    profile.pop("gmail_refresh_token", None)
+    return profile
 
 
 @router.patch("/me")
@@ -58,3 +73,23 @@ async def update_profile(body: ProfileUpdate, authorization: str = Header(...)):
         raise HTTPException(400, "No fields to update")
     result = sb.table("profiles").update(update_data).eq("user_id", user_id).execute()
     return {"updated": True}
+
+
+@router.get("/resume")
+async def get_resume(authorization: str = Header(...)):
+    path = get_resume_path(_get_user_id(authorization))
+    if not path:
+        return {"filename": None, "url": None}
+    return {"filename": path.rsplit("/", 1)[-1], "url": get_resume_url(path)}
+
+
+@router.post("/resume")
+async def upload_resume(file: UploadFile, authorization: str = Header(...)):
+    user_id = _get_user_id(authorization)
+    if Path(file.filename or "").suffix.lower() not in CONTENT_TYPES:
+        raise HTTPException(400, "Upload a PDF or Word file")
+    data = await file.read(MAX_BYTES + 1)
+    if not data or len(data) > MAX_BYTES:
+        raise HTTPException(400, "File must be between 1 byte and 5 MB")
+    path = save_resume(user_id, file.filename, data)
+    return {"filename": path.rsplit("/", 1)[-1], "url": get_resume_url(path)}

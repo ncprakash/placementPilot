@@ -1,6 +1,6 @@
 """LangGraph state machine: full job processing pipeline."""
 import logging
-import tempfile
+from datetime import datetime, timezone
 from typing import TypedDict, Optional, Annotated
 import operator
 
@@ -8,15 +8,13 @@ from langgraph.graph import StateGraph, END
 
 from app.db.supabase import get_supabase
 from app.agents.researcher import research_company
-from app.agents.cv_tailor import tailor_cv
 from app.agents.form_filler import (
     analyze_form,
+    assist_in_browser,
     map_fields,
-    take_form_screenshot,
-    fill_and_submit_form,
     upload_screenshot,
 )
-from app.core.cv_generator import build_cv_docx, upload_cv_to_storage
+from app.core.resume import download_resume, get_resume_path
 
 logger = logging.getLogger(__name__)
 
@@ -27,7 +25,6 @@ class PipelineState(TypedDict):
     profile: dict
     job: dict
     research: Optional[dict]
-    tailored_cv: Optional[dict]
     form_fields: Optional[list]
     mapped_fields: Optional[list]
     form_type: Optional[str]
@@ -68,23 +65,15 @@ async def research_node(state: PipelineState) -> dict:
     return {"research": research}
 
 
-async def cv_tailor_node(state: PipelineState) -> dict:
-    tailored = await tailor_cv(
-        profile=state["profile"],
-        job=state["job"],
-        research=state["research"] or {},
-    )
-
-    # Build and upload CV DOCX
-    docx_bytes = build_cv_docx(state["profile"], tailored)
-    cv_path = upload_cv_to_storage(state["user_id"], state["job_id"], docx_bytes)
-
+async def attach_cv_node(state: PipelineState) -> dict:
+    # The student's uploaded CV is used exactly as it is
+    cv_path = get_resume_path(state["user_id"])
     _update_application(state["job_id"], state["user_id"],
                         cv_storage_path=cv_path,
-                        cv_tailored_content=tailored)
+                        cv_tailored_content=None)
     _update_job_status(state["job_id"], "form_analyzed")
 
-    return {"tailored_cv": tailored, "cv_storage_path": cv_path}
+    return {"cv_storage_path": cv_path}
 
 
 async def form_analyze_node(state: PipelineState) -> dict:
@@ -94,11 +83,9 @@ async def form_analyze_node(state: PipelineState) -> dict:
         _update_job_status(state["job_id"], "ready_for_review")
         return {"form_fields": [], "form_type": "no_url", "form_screenshot_path": None}
 
-    fields, form_type = await analyze_form(apply_url)
-    mapped = await map_fields(fields, state["profile"], state["job"], state["tailored_cv"] or {})
+    fields, form_type, screenshot_bytes = await analyze_form(apply_url)
+    mapped = await map_fields(fields, state["profile"], state["job"])
 
-    # Screenshot
-    screenshot_bytes = await take_form_screenshot(apply_url)
     screenshot_path = None
     if screenshot_bytes:
         screenshot_path = upload_screenshot(
@@ -124,60 +111,65 @@ async def handle_error_node(state: PipelineState) -> dict:
     return {}
 
 
-# ── Submission (called separately on approval) ────────────────────────────────
+# ── Applying (started on approval; the student clicks Submit) ──────────────────
 
-async def submit_application(job_id: str, user_id: str) -> bool:
+def mark_applied(job_id: str, user_id: str, confirm_path: Optional[str] = None):
     sb = get_supabase()
-
-    job_res = sb.table("jobs").select("*").eq("id", job_id).single().execute()
-    app_res = sb.table("applications").select("*").eq("job_id", job_id).single().execute()
-
-    if not job_res.data or not app_res.data:
-        return False
-
-    job = job_res.data
-    application = app_res.data
-    apply_url = job.get("apply_url", "")
-
-    if not apply_url:
-        sb.table("applications").update({
-            "status": "submitted",
-            "submission_notes": "No URL — manual submission required",
-        }).eq("id", application["id"]).execute()
-        sb.table("jobs").update({"status": "applied"}).eq("id", job_id).execute()
-        return True
-
-    mapped_fields = application.get("form_fields", [])
-
-    # Download CV to temp file for upload
-    cv_local_path = None
-    if application.get("cv_storage_path"):
-        try:
-            cv_bytes = sb.storage.from_("cvs").download(application["cv_storage_path"])
-            with tempfile.NamedTemporaryFile(suffix=".docx", delete=False) as f:
-                f.write(cv_bytes)
-                cv_local_path = f.name
-        except Exception:
-            pass
-
-    success, confirm_screenshot = await fill_and_submit_form(
-        apply_url, mapped_fields, cv_path=cv_local_path
-    )
-
-    confirm_path = None
-    if confirm_screenshot:
-        confirm_path = upload_screenshot(user_id, job_id, "confirmation", confirm_screenshot)
-
+    application = sb.table("applications").select("status").eq("job_id", job_id).single().execute().data
+    if application["status"] == "submitted":
+        return
     sb.table("applications").update({
-        "status": "submitted" if success else "failed",
+        "status": "submitted",
+        "submitted_at": datetime.now(timezone.utc).isoformat(),
         "confirmation_screenshot_path": confirm_path,
-    }).eq("id", application["id"]).execute()
+        "submission_notes": None,
+    }).eq("job_id", job_id).execute()
+    _update_job_status(job_id, "applied")
 
-    sb.table("jobs").update({
-        "status": "applied" if success else "failed",
-    }).eq("id", job_id).execute()
+    count = sb.table("profiles").select("applications_this_month").eq("user_id", user_id).single().execute()
+    sb.table("profiles").update({
+        "applications_this_month": (count.data.get("applications_this_month") or 0) + 1
+    }).eq("user_id", user_id).execute()
 
-    return success
+
+def _back_to_review(job_id: str, note: str):
+    # Does nothing if the student already marked it applied or skipped it
+    sb = get_supabase()
+    changed = sb.table("applications").update({
+        "status": "pending_review", "submission_notes": note,
+    }).eq("job_id", job_id).eq("status", "approved").execute()
+    if changed.data:
+        _update_job_status(job_id, "ready_for_review")
+
+
+async def open_application(job_id: str, user_id: str):
+    """Fill the form in a visible browser and wait for the student."""
+    try:
+        sb = get_supabase()
+        job = sb.table("jobs").select("*").eq("id", job_id).single().execute().data
+        application = sb.table("applications").select("*").eq("job_id", job_id).single().execute().data
+        profile = sb.table("profiles").select("*").eq("user_id", user_id).single().execute().data
+
+        resume_path = get_resume_path(user_id)
+        cv_local_path = download_resume(resume_path) if resume_path else None
+
+        confirmed, screenshot = await assist_in_browser(
+            job["apply_url"],
+            user_id,
+            application.get("form_fields") or [],
+            map_new=lambda fields: map_fields(fields, profile, job),
+            cv_path=cv_local_path,
+        )
+
+        if confirmed:
+            path = upload_screenshot(user_id, job_id, "confirmation", screenshot)
+            mark_applied(job_id, user_id, path)
+        else:
+            _back_to_review(job_id, "The window closed without a detected submission. "
+                                    "If you did submit, click Mark as applied.")
+    except Exception as e:
+        logger.exception(f"Could not open application for job {job_id}")
+        _back_to_review(job_id, f"Could not open the form: {str(e)[:300]}")
 
 
 # ── Build graph ────────────────────────────────────────────────────────────────
@@ -186,13 +178,13 @@ def build_pipeline() -> StateGraph:
     graph = StateGraph(PipelineState)
 
     graph.add_node("research", research_node)
-    graph.add_node("cv_tailor", cv_tailor_node)
+    graph.add_node("attach_cv", attach_cv_node)
     graph.add_node("form_analyze", form_analyze_node)
     graph.add_node("handle_error", handle_error_node)
 
     graph.set_entry_point("research")
-    graph.add_edge("research", "cv_tailor")
-    graph.add_edge("cv_tailor", "form_analyze")
+    graph.add_edge("research", "attach_cv")
+    graph.add_edge("attach_cv", "form_analyze")
     graph.add_edge("form_analyze", END)
     graph.add_edge("handle_error", END)
 
@@ -219,7 +211,6 @@ async def run_pipeline(user_id: str, job_id: str):
         "profile": profile_res.data,
         "job": job_res.data,
         "research": None,
-        "tailored_cv": None,
         "form_fields": None,
         "mapped_fields": None,
         "form_type": None,

@@ -21,8 +21,11 @@ export default function ProfilePage() {
   });
   const [skillInput, setSkillInput] = useState("");
   const [achievementInput, setAchievementInput] = useState("");
+  const [resume, setResume] = useState<{ filename: string | null; url: string | null }>({ filename: null, url: null });
+  const [uploading, setUploading] = useState(false);
 
   useEffect(() => {
+    apiFetch("/profile/resume").then(setResume).catch(() => {});
     apiFetch("/profile/me").then(data => {
       setForm(f => ({ ...f, ...data }));
     }).catch(() => {}).finally(() => setLoading(false));
@@ -40,6 +43,23 @@ export default function ProfilePage() {
       toast.error(e.message);
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function uploadResume(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const body = new FormData();
+    body.append("file", file);
+    setUploading(true);
+    try {
+      setResume(await apiFetch("/profile/resume", { method: "POST", body }));
+      toast.success("CV uploaded");
+    } catch (err: any) {
+      toast.error(err.message);
+    } finally {
+      setUploading(false);
+      e.target.value = "";
     }
   }
 
@@ -95,6 +115,22 @@ export default function ProfilePage() {
         </div>
 
         <div className="space-y-6">
+          {/* CV */}
+          <div className="card space-y-3">
+            <h2 className="font-semibold text-white">Your CV</h2>
+            <p className="text-gray-400 text-sm">This file is attached to applications exactly as you upload it. PDF or Word, up to 5 MB.</p>
+            {resume.filename ? (
+              <p className="text-sm text-green-400">
+                Current: <a href={resume.url!} target="_blank" className="underline">{resume.filename}</a>
+              </p>
+            ) : (
+              <p className="text-sm text-amber-400">No CV uploaded yet.</p>
+            )}
+            <input type="file" accept=".pdf,.doc,.docx" onChange={uploadResume} disabled={uploading}
+              className="text-sm text-gray-300" />
+            {uploading && <p className="text-sm text-gray-500">Uploading…</p>}
+          </div>
+
           {/* Basic Info */}
           <div className="card space-y-4">
             <h2 className="font-semibold text-white">Basic Information</h2>

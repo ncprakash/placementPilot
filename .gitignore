@@ -1,3 +1,6 @@
+# Saved browser sign-ins (contains session cookies)
+.browser-profile/
+
 # Environment
 .env
 .env.local

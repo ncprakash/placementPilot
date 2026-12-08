@@ -1,12 +1,19 @@
 """Monitor Gmail for placement emails and trigger the pipeline."""
 import logging
-from datetime import datetime
+from email.utils import parsedate_to_datetime
 
 from app.core.gmail import list_recent_messages, get_message_details
 from app.agents.job_parser import is_placement_email, parse_placement_email
 from app.db.supabase import get_supabase
 
 logger = logging.getLogger(__name__)
+
+
+def _iso_date(header: str | None) -> str | None:
+    try:
+        return parsedate_to_datetime(header).isoformat()
+    except (TypeError, ValueError):
+        return None
 
 
 async def scan_gmail_for_jobs(user_id: str, profile: dict) -> list[str]:
@@ -74,7 +81,7 @@ async def scan_gmail_for_jobs(user_id: str, profile: dict) -> list[str]:
             "email_subject": details["subject"],
             "email_from": details["from"],
             "email_body": details["body"][:5000],
-            "email_date": details.get("date"),
+            "email_date": _iso_date(details.get("date")),
             "gmail_message_id": gmail_msg_id,
             "status": "new",
         }

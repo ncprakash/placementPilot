@@ -97,7 +97,10 @@ CREATE POLICY "profiles: own rows" ON profiles FOR ALL USING (auth.uid() = user_
 CREATE POLICY "jobs: own rows" ON jobs FOR ALL USING (auth.uid() = user_id);
 CREATE POLICY "applications: own rows" ON applications FOR ALL USING (auth.uid() = user_id);
 
--- Service role bypasses RLS (used by backend)
+-- Service role bypasses RLS (used by backend), but still needs table privileges.
+-- The frontend only uses Supabase for login, so no other role is granted access.
+GRANT USAGE ON SCHEMA public TO service_role;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.profiles, public.jobs, public.applications TO service_role;
 
 -- Updated_at trigger
 CREATE OR REPLACE FUNCTION update_updated_at()

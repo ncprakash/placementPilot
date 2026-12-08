@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project: PlacementPilot
 
-Agentic AI SaaS that monitors a student's Gmail for college placement announcements, researches companies, tailors their CV, and semi-automatically applies (student approves before submission).
+Agentic AI SaaS that monitors a student's Gmail for college placement announcements, researches companies, fills forms using their uploaded CV, and semi-automatically applies (student approves before submission).
 
 ## Architecture
 
@@ -13,12 +13,12 @@ backend/   FastAPI + LangGraph agents + Celery workers
 frontend/  Next.js 15 + Tailwind CSS + Supabase Auth
 ```
 
-**Data flow:** Gmail email → email_monitor agent → job_parser → LangGraph pipeline (researcher → cv_tailor → form_filler) → Supabase DB → frontend preview page → student approves → Playwright submits form.
+**Data flow:** Gmail email → email_monitor agent → job_parser → LangGraph pipeline (researcher → attach_cv → form_filler) → Supabase DB → frontend preview page → student approves → Playwright fills the form in a visible Chrome window (saved sign-in in `.browser-profile/`) → student clicks Submit. The backend must run without `--reload` on Windows.
 
 **Key services:**
 - Supabase: Postgres DB + Auth + file Storage (CVs, screenshots)
 - Redis + Celery: background pipeline execution + Gmail polling (every 5 min)
-- Claude API (claude-sonnet-4-6): all LLM steps
+- Claude API (claude-sonnet-4-6): all LLM steps; falls back to Groq (gpt-oss) when `ANTHROPIC_API_KEY` is empty (`backend/app/core/llm.py`)
 - Tavily API: company research web search
 - Playwright: browser automation for form filling
 
@@ -61,9 +61,8 @@ docker-compose up --build   # starts redis, backend, celery worker+beat
 | `backend/app/agents/pipeline.py` | LangGraph state machine — main orchestrator |
 | `backend/app/agents/job_parser.py` | Extract structured job data from email via Claude |
 | `backend/app/agents/researcher.py` | Tavily web search → company summary |
-| `backend/app/agents/cv_tailor.py` | Claude tailors CV content per job |
-| `backend/app/agents/form_filler.py` | Playwright fills and submits application forms |
-| `backend/app/core/cv_generator.py` | Build DOCX CV from profile + tailored content |
+| `backend/app/agents/form_filler.py` | Playwright reads forms and fills them; never submits |
+| `backend/app/core/resume.py` | Student's uploaded CV in Supabase Storage (used as-is) |
 | `backend/app/core/gmail.py` | Gmail OAuth2 client — read emails |
 | `backend/app/tasks/celery_tasks.py` | Background tasks: Gmail polling, pipeline execution |
 | `backend/app/db/schema.sql` | Supabase DB schema (run once) |

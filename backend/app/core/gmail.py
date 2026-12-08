@@ -30,7 +30,11 @@ def get_oauth_flow() -> Flow:
             "redirect_uris": [settings.gmail_redirect_uri],
         }
     }
-    flow = Flow.from_client_config(client_config, scopes=SCOPES)
+    # A new Flow handles the callback, so a per-Flow PKCE verifier would be lost.
+    # This is a confidential client: the token exchange uses the client secret.
+    flow = Flow.from_client_config(
+        client_config, scopes=SCOPES, autogenerate_code_verifier=False
+    )
     flow.redirect_uri = settings.gmail_redirect_uri
     return flow
 
@@ -40,7 +44,7 @@ def get_authorization_url(state: str) -> str:
     url, _ = flow.authorization_url(
         access_type="offline",
         include_granted_scopes="true",
-        prompt="consent",
+        prompt="consent select_account",  # let the student pick the inbox
         state=state,
     )
     return url
@@ -70,6 +74,8 @@ def get_credentials_for_user(user_id: str) -> Optional[Credentials]:
     expiry = None
     if result.data.get("gmail_token_expiry"):
         expiry = datetime.fromisoformat(result.data["gmail_token_expiry"])
+        if expiry.tzinfo:  # the database returns an offset; google-auth wants naive UTC
+            expiry = expiry.astimezone(timezone.utc).replace(tzinfo=None)
 
     creds = Credentials(
         token=result.data["gmail_access_token"],
@@ -126,20 +132,16 @@ def get_message_details(user_id: str, message_id: str) -> dict:
 
 
 def _extract_body(payload: dict) -> str:
-    if payload.get("body", {}).get("data"):
-        return base64.urlsafe_b64decode(payload["body"]["data"]).decode("utf-8", errors="replace")
+    # Plain text first, then HTML; parts can be nested several levels deep
+    return _find_part(payload, "text/plain") or _find_part(payload, "text/html")
 
-    for part in payload.get("parts", []):
-        if part.get("mimeType") == "text/plain":
-            data = part.get("body", {}).get("data", "")
-            if data:
-                return base64.urlsafe_b64decode(data).decode("utf-8", errors="replace")
 
-    # Fallback: try HTML part
-    for part in payload.get("parts", []):
-        if part.get("mimeType") == "text/html":
-            data = part.get("body", {}).get("data", "")
-            if data:
-                return base64.urlsafe_b64decode(data).decode("utf-8", errors="replace")
-
+def _find_part(part: dict, mime_type: str) -> str:
+    data = part.get("body", {}).get("data")
+    if data and part.get("mimeType", mime_type) == mime_type:
+        return base64.urlsafe_b64decode(data).decode("utf-8", errors="replace")
+    for child in part.get("parts", []):
+        text = _find_part(child, mime_type)
+        if text:
+            return text
     return ""

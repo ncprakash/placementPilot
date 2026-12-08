@@ -33,7 +33,7 @@ export default function DashboardPage() {
 
   async function loadJobs() {
     try {
-      const data = await apiFetch("/jobs/");
+      const data = await apiFetch("/jobs");
       setJobs(data);
     } catch (e: any) {
       toast.error(e.message);

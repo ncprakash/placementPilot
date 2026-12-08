@@ -21,12 +21,6 @@ export default function LoginPage() {
           options: { data: { full_name: form.full_name } },
         });
         if (error) throw error;
-        // Create profile via backend
-        await fetch("/api/auth/signup", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(form),
-        });
         toast.success("Account created! Check your email to confirm.");
       } else {
         const { error } = await supabase.auth.signInWithPassword({

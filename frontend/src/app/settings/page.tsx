@@ -1,11 +1,13 @@
 "use client";
 import { useEffect, useState } from "react";
-import { apiFetch } from "@/lib/supabase";
+import { useRouter } from "next/navigation";
+import { apiFetch, getAccessToken } from "@/lib/supabase";
 import NavBar from "@/components/NavBar";
 import toast from "react-hot-toast";
 import { Mail, CheckCircle, Save, Plus, Trash2 } from "lucide-react";
 
 export default function SettingsPage() {
+  const router = useRouter();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [gmailConnected, setGmailConnected] = useState(false);
@@ -18,6 +20,10 @@ export default function SettingsPage() {
     const params = new URLSearchParams(window.location.search);
     if (params.get("gmail") === "connected") toast.success("Gmail connected successfully!");
 
+    getAccessToken().then(token => {
+      if (!token) router.push("/");
+    });
+
     apiFetch("/profile/me").then(data => {
       setGmailConnected(data.gmail_connected || false);
       setSenderEmail(data.placement_sender_email || "");
@@ -27,9 +33,12 @@ export default function SettingsPage() {
 
   async function connectGmail() {
     try {
-      const { data: session } = await (await import("@/lib/supabase")).supabase.auth.getSession();
-      const userId = session?.session?.user?.id;
-      const res = await apiFetch(`/auth/gmail/connect?user_id=${userId}`);
+      if (!(await getAccessToken())) {
+        toast.error("Please sign in first");
+        router.push("/");
+        return;
+      }
+      const res = await apiFetch("/auth/gmail/connect");
       window.location.href = res.url;
     } catch (e: any) {
       toast.error(e.message);

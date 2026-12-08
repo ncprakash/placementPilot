@@ -6,7 +6,7 @@ from app.db.supabase import get_supabase
 router = APIRouter(prefix="/jobs", tags=["jobs"])
 
 
-@router.get("/")
+@router.get("")
 async def list_jobs(authorization: str = Header(...)):
     user_id = _get_user_id(authorization)
     sb = get_supabase()

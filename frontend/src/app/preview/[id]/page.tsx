@@ -10,7 +10,8 @@ import toast from "react-hot-toast";
 interface ApplicationDetail {
   id: string;
   status: string;
-  cv_tailored_content: any;
+  cv_filename?: string;
+  submission_notes?: string;
   cv_download_url?: string;
   form_fields: any[];
   form_type: string;
@@ -42,11 +43,18 @@ export default function PreviewPage() {
     loadApplication();
   }, [id]);
 
+  // While the form window is open, watch for the result
+  useEffect(() => {
+    if (data?.status !== "approved") return;
+    const timer = setInterval(loadApplication, 4000);
+    return () => clearInterval(timer);
+  }, [data?.status]);
+
   async function loadApplication() {
     try {
       // Try to get application, or just the job
       try {
-        const app = await apiFetch(`/applications/${id}`);
+        const app = await apiFetch(`/applications/by-job/${id}`);
         setData(app);
         setJobStatus(app.jobs?.status || "");
       } catch {
@@ -66,12 +74,23 @@ export default function PreviewPage() {
     setApproving(true);
     try {
       const result = await apiFetch(`/applications/${data.id}/approve`, { method: "POST" });
-      toast.success(result.submitted ? "Application submitted!" : "Approved — submitting in background");
+      toast.success("Opening Chrome with your form…");
       await loadApplication();
     } catch (e: any) {
       toast.error(e.message);
     } finally {
       setApproving(false);
+    }
+  }
+
+  async function handleMarkApplied() {
+    if (!data) return;
+    try {
+      await apiFetch(`/applications/${data.id}/mark-applied`, { method: "POST" });
+      toast.success("Marked as applied");
+      await loadApplication();
+    } catch (e: any) {
+      toast.error(e.message);
     }
   }
 
@@ -104,7 +123,7 @@ export default function PreviewPage() {
         <main className="max-w-2xl mx-auto px-4 py-16 text-center">
           <Loader2 size={40} className="animate-spin mx-auto text-brand-500 mb-4" />
           <h2 className="text-xl font-semibold mb-2">Preparing your application…</h2>
-          <p className="text-gray-400">The AI is researching this company and tailoring your CV.</p>
+          <p className="text-gray-400">The AI is researching this company and preparing your form answers.</p>
           <p className="text-gray-500 text-sm mt-1">Current status: <StatusBadge status={jobStatus} /></p>
           <button onClick={loadApplication} className="btn-secondary mt-6">Refresh</button>
         </main>
@@ -114,9 +133,8 @@ export default function PreviewPage() {
 
   const job = data.jobs;
   const research = job?.research_summary;
-  const tailored = data.cv_tailored_content;
   const isApplied = ["applied", "submitted"].includes(data.status);
-  const isPendingReview = data.status === "pending_review";
+  const isOpen = ["pending_review", "approved", "failed"].includes(data.status);
 
   return (
     <>
@@ -133,24 +151,41 @@ export default function PreviewPage() {
             {job?.deadline && <p className="text-sm text-amber-400 mt-1">Deadline: {job.deadline}</p>}
           </div>
 
-          {isPendingReview && (
+          {isOpen && (
             <div className="flex gap-3">
               <button onClick={handleSkip} className="btn-secondary flex items-center gap-2">
                 <XCircle size={15} /> Skip
               </button>
-              <button onClick={handleApprove} disabled={approving} className="btn-primary flex items-center gap-2">
-                {approving ? <Loader2 size={15} className="animate-spin" /> : <CheckCircle size={15} />}
-                Approve & Submit
-              </button>
+              <button onClick={handleMarkApplied} className="btn-secondary">Mark as applied</button>
+              {job?.apply_url && (
+                <button onClick={handleApprove} disabled={approving} className="btn-primary flex items-center gap-2">
+                  {approving ? <Loader2 size={15} className="animate-spin" /> : <CheckCircle size={15} />}
+                  Open & fill form
+                </button>
+              )}
             </div>
           )}
 
           {isApplied && (
             <div className="flex items-center gap-2 text-green-400 font-medium">
-              <CheckCircle size={18} /> Applied successfully
+              <CheckCircle size={18} /> Applied
             </div>
           )}
         </div>
+
+        {data.status === "approved" && (
+          <div className="card mb-5 text-sm text-amber-300">
+            A Chrome window is opening. Sign in there if asked, check the answers, then click Submit yourself.
+          </div>
+        )}
+        {isOpen && data.submission_notes && (
+          <div className="card mb-5 text-sm text-amber-300">{data.submission_notes}</div>
+        )}
+        {isOpen && !job?.apply_url && (
+          <div className="card mb-5 text-sm text-gray-300">
+            No application link was found in the email. Apply from the email, then click Mark as applied.
+          </div>
+        )}
 
         <div className="grid grid-cols-2 gap-5">
           {/* Left: Job details + Research */}
@@ -205,38 +240,29 @@ export default function PreviewPage() {
             )}
           </div>
 
-          {/* Right: Tailored CV + Form Preview */}
+          {/* Right: CV + Form Preview */}
           <div className="space-y-5">
-            {tailored && (
+            <div className="card">
+              <h3 className="font-semibold text-white mb-3 flex items-center gap-2">
+                <FileText size={16} /> Your CV
+              </h3>
+              {data.cv_download_url ? (
+                <a href={data.cv_download_url} target="_blank" className="text-sm text-brand-500 hover:underline">
+                  {data.cv_filename}
+                </a>
+              ) : (
+                <p className="text-sm text-amber-400">No CV uploaded. Add one on the Profile page.</p>
+              )}
+            </div>
+
+            {data.form_fields?.length > 0 && (
               <div className="card">
-                <div className="flex items-center justify-between mb-3">
-                  <h3 className="font-semibold text-white flex items-center gap-2">
-                    <FileText size={16} /> Tailored CV Preview
-                  </h3>
-                  {data.cv_download_url && (
-                    <a href={data.cv_download_url} target="_blank" className="text-xs text-brand-500 hover:underline">
-                      Download DOCX
-                    </a>
-                  )}
-                </div>
-                <div className="space-y-3 text-sm">
-                  {tailored.summary && (
-                    <div><p className="text-gray-500 font-medium mb-0.5">Summary</p><p className="text-gray-300">{tailored.summary}</p></div>
-                  )}
-                  {tailored.skills?.length > 0 && (
-                    <div>
-                      <p className="text-gray-500 font-medium mb-1">Skills</p>
-                      <div className="flex flex-wrap gap-1">
-                        {tailored.skills.map((s: string) => (
-                          <span key={s} className="bg-blue-950 text-blue-300 text-xs px-2 py-0.5 rounded">{s}</span>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                  {tailored.projects?.slice(0, 2).map((p: any, i: number) => (
+                <h3 className="font-semibold text-white mb-3">Answers that will be filled</h3>
+                <div className="space-y-2 text-sm">
+                  {data.form_fields.map((f: any, i: number) => (
                     <div key={i}>
-                      <p className="text-gray-300 font-medium">{p.title} <span className="text-gray-500 font-normal">[{p.tech}]</span></p>
-                      <p className="text-gray-400 text-xs mt-0.5">{p.description}</p>
+                      <p className="text-gray-500">{f.label}{f.required ? " *" : ""}</p>
+                      <p className="text-gray-200">{f.type === "file" ? "(file upload)" : String(f.value || "(blank)")}</p>
                     </div>
                   ))}
                 </div>
